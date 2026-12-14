@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tile Drop</title>
+<style>
+  :root {
+    --ink: #000;
+    --paper: #fff;
+    --line: #000;
+    --dim: #888;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  #game {
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 2px solid var(--line);
+    padding: 10px 12px;
+    gap: 12px;
+  }
+  .coins {
+    font-size: 20px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  /* Die */
+  .die {
+    width: 56px;
+    height: 56px;
+    border: 2px solid var(--line);
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    padding: 6px;
+    cursor: pointer;
+    background: var(--paper);
+    user-select: none;
+  }
+  .die:disabled { cursor: not-allowed; opacity: 0.4; }
+  .die .cell { display: grid; place-items: center; }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  button {
+    font: inherit;
+    background: var(--paper);
+    color: var(--ink);
+    border: 2px solid var(--line);
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Board */
+  #board {
+    margin-top: 14px;
+    border: 2px solid var(--line);
+    padding: 10px;
+    position: relative;
+  }
+  #entries {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .entry {
+    flex: 1;
+    text-align: center;
+    border: 2px solid var(--line);
+    padding: 8px 2px;
+    font-size: 12px;
+    cursor: default;
+    user-select: none;
+  }
+  .entry.active {
+    cursor: pointer;
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  #pegboard {
+    position: relative;
+    height: 260px;
+    border: 1px solid var(--dim);
+    background:
+      repeating-linear-gradient(0deg, transparent 0 22px, #f2f2f2 22px 23px);
+    overflow: hidden;
+  }
+  .peg {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink);
+    transform: translate(-50%, -50%);
+  }
+  .tile {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border: 3px solid var(--line);
+    border-radius: 50%;
+    background: var(--paper);
+    transform: translate(-50%, -50%);
+    z-index: 2;
+  }
+
+  #slots {
+    display: flex;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .slot {
+    flex: 1;
+    border: 2px solid var(--line);
+    padding: 6px 0;
+    text-align: center;
+    font-size: 12px;
+  }
+  .slot.win { background: var(--ink); color: var(--paper); }
+
+  /* Messages */
+  #banner {
+    margin-top: 12px;
+    border: 2px solid var(--line);
+    padding: 10px;
+    text-align: center;
+    min-height: 20px;
+    font-size: 14px;
+  }
+  #toast {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--paper);
+    border: 2px solid var(--line);
+    padding: 10px 16px;
+    font-size: 14px;
+    opacity: 0;
+    transition: opacity 0.2s;
+    pointer-events: none;
+    z-index: 10;
+  }
+  #toast.show { opacity: 1; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="game">
+  <header>
+    <div class="coins">Coins: <span id="coinCount">10</span></div>
+    <div class="controls">
+      <div class="die" id="die" title="Click to roll"></div>
+      <button id="rollBtn" title="Roll the die (1 coin)">Roll</button>
+    </div>
+  </header>
+
+  <div id="board">
+    <div id="entries"></div>
+    <div id="pegboard"></div>
+    <div id="slots"></div>
+  </div>
+
+  <div id="banner">Click the die to roll (costs 1 coin).</div>
+  <button id="restart" hidden>Out of coins — Restart</button>
+  <div id="toast"></div>
+</div>
+
+<script>
+  const PAYOUTS = [0, 1, 2, 3, 5, 5, 3, 2, 1, 0];
+  const ENTRIES = 5;
+  const START_COINS = 10;
+
+  const die = document.getElementById('die');
+  const rollBtn = document.getElementById('rollBtn');
+  const entries = document.getElementById('entries');
+  const pegboard = document.getElementById('pegboard');
+  const slotsEl = document.getElementById('slots');
+  const banner = document.getElementById('banner');
+  const restartBtn = document.getElementById('restart');
+  const toastEl = document.getElementById('toast');
+  const coinCount = document.getElementById('coinCount');
+
+  const dieFaces = [
+    [0,0,0, 0,1,0, 0,0,0], // 1
+    [1,0,0, 0,0,0, 0,0,1], // 2
+    [1,0,0, 0,1,0, 0,0,1], // 3
+    [1,0,1, 0,0,0, 1,0,1], // 4
+    [1,0,1, 0,1,0, 1,0,1], // 5
+    [1,0,1, 1,0,1, 1,0,1], // 6
+  ];
+
+  let coins = START_COINS;
+  let pending = 0; // tiles waiting to be dropped
+
+  function renderDie(n) {
+    die.innerHTML = '';
+    const face = dieFaces[(n - 1) % dieFaces.length];
+    face.forEach(on => {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      if (on) {
+        const dot = document.createElement('div');
+        dot.className = 'dot';
+        cell.appendChild(dot);
+      }
+      die.appendChild(cell);
+    });
+  }
+
+  function updateUI() {
+    coinCount.textContent = coins;
+    const canRoll = coins >= 1 && pending === 0;
+    die.disabled = !canRoll;
+    rollBtn.disabled = !canRoll;
+  }
+
+  // Build entry slots and bottom payout slots once.
+  function buildBoard() {
+    entries.innerHTML = '';
+    for (let i = 0; i < ENTRIES; i++) {
+      const e = document.createElement('div');
+      e.className = 'entry';
+      e.textContent = 'Slot ' + (i + 1);
+      e.dataset.entry = i;
+      e.addEventListener('click', () => onDrop(i));
+      entries.appendChild(e);
+    }
+
+    slotsEl.innerHTML = '';
+    for (let j = 0; j < PAYOUTS.length; j++) {
+      const s = document.createElement('div');
+      s.className = 'slot';
+      s.textContent = PAYOUTS[j];
+      s.dataset.slot = j;
+      slotsEl.appendChild(s);
+    }
+
+    // Decorative triangular peg field.
+    pegboard.querySelectorAll('.peg').forEach(p => p.remove());
+    const rows = 6;
+    for (let r = 0; r < rows; r++) {
+      const count = PAYOUTS.length - r; // 10,9,8,...5
+      for (let c = 0; c < count; c++) {
+        const peg = document.createElement('div');
+        peg.className = 'peg';
+        peg.style.left = ((c + 0.5) / count * 100) + '%';
+        peg.style.top = ((r + 0.5) / rows * 100) + '%';
+        pegboard.appendChild(peg);
+      }
+    }
+  }
+
+  function setEntriesActive(active) {
+    document.querySelectorAll('.entry').forEach(e =>
+      e.classList.toggle('active', active));
+  }
+
+  function showBanner(text) {
+    banner.textContent = text;
+  }
+
+  function toast(text, ms = 1800) {
+    toastEl.textContent = text;
+    toastEl.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => toastEl.classList.remove('show'), ms);
+  }
+
+  function onRoll() {
+    if (coins < 1 || pending > 0) return;
+    coins -= 1;
+    const n = 1 + Math.floor(Math.random() * 6);
+    renderDie(n);
+    pending = n;
+    updateUI();
+    setEntriesActive(true);
+    showBanner('You received ' + n + ' tile' + (n === 1 ? '' : 's') + '! Pick a slot to drop them.');
+    toast('+' + n + ' tile' + (n === 1 ? '' : 's'));
+  }
+
+  function onDrop(entryIndex) {
+    if (pending === 0) return;
+    setEntriesActive(false);
+    const lane = [entryIndex * 2, entryIndex * 2 + 1];
+    const counts = new Array(PAYOUTS.length).fill(0);
+    let earned = 0;
+    let dropped = 0;
+
+    // Drop one tile at a time so each bounce is visible.
+    function next() {
+      const slot = lane[Math.floor(Math.random() * 2)];
+      counts[slot]++;
+      earned += PAYOUTS[slot];
+      dropped++;
+      animateTile(entryIndex, slot, () => {
+        if (dropped < pending) {
+          next();
+        } else {
+          finishDrop(dropped, earned, counts, entryIndex);
+        }
+      });
+    }
+    next();
+  }
+
+  function finishDrop(dropped, earned, counts, entryIndex) {
+    coins += earned;
+    pending = 0;
+    updateUI();
+
+    slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('win'));
+    counts.forEach((c, j) => {
+      if (c > 0) slotsEl.querySelectorAll('.slot')[j].classList.add('win');
+    });
+
+    showBanner('Dropped ' + dropped + ' tile' + (dropped === 1 ? '' : 's') + ' into slot ' + (entryIndex + 1) + '.');
+    toast('+' + earned + ' coin' + (earned === 1 ? '' : 's'));
+    checkGameOver();
+  }
+
+  const BOUNCE_MS = 130; // time to fall between peg rows
+
+  function animateTile(entryIndex, slot, onDone) {
+    const h = pegboard.clientHeight;
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    const entryX = ((entryIndex + 0.5) / ENTRIES * 100);
+    const slotX = ((slot + 0.5) / PAYOUTS.length * 100);
+
+    // Walk the tile down through each peg row, bouncing left/right.
+    const rows = 6;
+    const waypoints = [];
+    for (let r = 0; r < rows; r++) {
+      const count = PAYOUTS.length - r;
+      const pegIdx = Math.floor(Math.random() * count);
+      waypoints.push({
+        x: ((pegIdx + 0.5) / count * 100),
+        y: ((r + 0.5) / rows * h),
+      });
+    }
+    waypoints.push({ x: slotX, y: h }); // final fall into the slot
+
+    tile.style.left = entryX + '%';
+    tile.style.top = '0px';
+    pegboard.appendChild(tile);
+    tile.offsetHeight; // force reflow so the first transition runs
+
+    let i = 0;
+    function step() {
+      if (i >= waypoints.length) {
+        setTimeout(onDone, 120);
+        return;
+      }
+      const wp = waypoints[i];
+      // ease-in horizontal (bounces sideways off pegs) + overshoot vertical (bouncy fall)
+      tile.style.transition =
+        'left ' + BOUNCE_MS + 'ms ease-in, top ' + BOUNCE_MS + 'ms cubic-bezier(0.4, 1.5, 0.5, 1)';
+      tile.style.left = wp.x + '%';
+      tile.style.top = wp.y + 'px';
+      i++;
+      setTimeout(step, BOUNCE_MS);
+    }
+    setTimeout(step, 20);
+
+    setTimeout(() => tile.remove(), waypoints.length * BOUNCE_MS + 300);
+  }
+
+  function checkGameOver() {
+    if (coins === 0 && pending === 0) {
+      showBanner('You are out of coins!');
+      restartBtn.hidden = false;
+    } else {
+      restartBtn.hidden = true;
+    }
+  }
+
+  function restart() {
+    coins = START_COINS;
+    pending = 0;
+    renderDie(1);
+    setEntriesActive(false);
+    slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('win'));
+    showBanner('Click the die to roll (costs 1 coin).');
+    updateUI();
+    restartBtn.hidden = true;
+  }
+
+  die.addEventListener('click', onRoll);
+  rollBtn.addEventListener('click', onRoll);
+  restartBtn.addEventListener('click', restart);
+
+  buildBoard();
+  renderDie(1);
+  updateUI();
+</script>
+</body>
+</html>
