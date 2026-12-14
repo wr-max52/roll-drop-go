@@ -6,17 +6,26 @@
 <title>Tile Drop</title>
 <style>
   :root {
+    --felt: #0d5c2e;
+    --felt-dark: #073d1e;
+    --felt-light: #147a3d;
+    --gold: #f2c14e;
+    --gold-deep: #b8860b;
     --ink: #000;
     --paper: #fff;
-    --line: #000;
-    --dim: #888;
+    --line: var(--gold);
+    --dim: #cfe8d6;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
-    height: 100%;
-    background: var(--paper);
-    color: var(--ink);
+    min-height: 100%;
+    background:
+      radial-gradient(circle at 50% 0%, var(--felt-light), var(--felt) 55%, var(--felt-dark) 100%),
+      repeating-linear-gradient(45deg, rgba(0,0,0,0.05) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0 2px, transparent 2px 5px);
+    background-color: var(--felt);
+    color: var(--paper);
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
   #game {
@@ -29,14 +38,36 @@
     align-items: center;
     justify-content: space-between;
     border: 2px solid var(--line);
+    border-radius: 12px;
     padding: 10px 12px;
     gap: 12px;
+    background: linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.45));
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4), inset 0 0 0 1px rgba(242,193,78,0.3);
   }
   .coins {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-size: 20px;
     font-weight: 700;
     white-space: nowrap;
+    color: var(--gold);
+    text-shadow: 0 1px 2px rgba(0,0,0,0.6);
   }
+  .coin-icon {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .coin-icon span {
+    width: 14px;
+    height: 5px;
+    border-radius: 50%;
+    background: linear-gradient(180deg, var(--gold), var(--gold-deep));
+    box-shadow: 0 0 2px rgba(0,0,0,0.5);
+  }
+  .coin-icon span + span { margin-top: -1px; }
+  .coin-dollar { color: var(--gold); }
   .controls {
     display: flex;
     align-items: center;
@@ -47,14 +78,15 @@
   .die {
     width: 56px;
     height: 56px;
-    border: 2px solid var(--line);
+    border: 2px solid var(--gold-deep);
     border-radius: 10px;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(3, 1fr);
     padding: 6px;
     cursor: pointer;
-    background: var(--paper);
+    background: linear-gradient(160deg, #fff, #e8e8e8);
+    box-shadow: 0 3px 8px rgba(0,0,0,0.5), inset 0 1px 2px rgba(255,255,255,0.8);
     user-select: none;
   }
   .die:disabled { cursor: not-allowed; opacity: 0.4; }
@@ -68,11 +100,20 @@
 
   button {
     font: inherit;
-    background: var(--paper);
-    color: var(--ink);
-    border: 2px solid var(--line);
+    font-weight: 700;
+    color: var(--paper);
+    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+    border: 2px solid var(--gold);
+    border-radius: 8px;
     padding: 8px 12px;
     cursor: pointer;
+    background: linear-gradient(160deg, #d81e5b, #7b2cbf);
+    box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+    transition: transform 0.08s, box-shadow 0.08s;
+  }
+  button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(0,0,0,0.5);
   }
   button:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -80,8 +121,11 @@
   #board {
     margin-top: 14px;
     border: 2px solid var(--line);
+    border-radius: 12px;
     padding: 10px;
     position: relative;
+    background: linear-gradient(180deg, rgba(0,0,0,0.3), rgba(0,0,0,0.45));
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4), inset 0 0 0 1px rgba(242,193,78,0.3);
   }
   #entries {
     display: flex;
@@ -92,23 +136,35 @@
     flex: 1;
     text-align: center;
     border: 2px solid var(--line);
+    border-radius: 6px;
     padding: 8px 2px;
     font-size: 12px;
+    font-weight: 700;
+    color: var(--paper);
     cursor: default;
     user-select: none;
+    background: rgba(123, 44, 191, 0.35);
+    transition: background 0.15s, box-shadow 0.15s;
   }
   .entry.active {
     cursor: pointer;
-    background: var(--ink);
-    color: var(--paper);
+    background: linear-gradient(160deg, #d81e5b, #7b2cbf);
+    box-shadow: 0 0 10px rgba(216,30,91,0.6);
+  }
+  .entry.flash {
+    background: linear-gradient(160deg, var(--gold), var(--gold-deep));
+    color: var(--ink);
+    box-shadow: 0 0 16px rgba(242,193,78,0.9);
   }
 
   #pegboard {
     position: relative;
     height: 260px;
-    border: 1px solid var(--dim);
+    border: 1px solid var(--gold-deep);
+    border-radius: 8px;
     background:
-      repeating-linear-gradient(0deg, transparent 0 22px, #f2f2f2 22px 23px);
+      radial-gradient(circle at 50% 20%, var(--felt-light), var(--felt-dark) 80%),
+      repeating-linear-gradient(0deg, transparent 0 22px, rgba(0,0,0,0.12) 22px 23px);
     overflow: hidden;
   }
   .peg {
@@ -116,16 +172,24 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--ink);
+    background: var(--gold);
+    box-shadow: 0 0 3px rgba(0,0,0,0.6);
     transform: translate(-50%, -50%);
+    transition: background 0.15s, box-shadow 0.15s, transform 0.15s;
+  }
+  .peg.flash {
+    background: #ff5b7a;
+    box-shadow: 0 0 12px 4px rgba(255,91,122,0.9);
+    transform: translate(-50%, -50%) scale(1.6);
   }
   .tile {
     position: absolute;
     width: 26px;
     height: 26px;
-    border: 3px solid var(--line);
+    border: 3px solid var(--gold-deep);
     border-radius: 50%;
-    background: var(--paper);
+    background: #fff;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.5);
     transform: translate(-50%, -50%);
     z-index: 2;
   }
@@ -137,32 +201,49 @@
   }
   .slot {
     flex: 1;
-    border: 2px solid var(--line);
+    border: 2px solid var(--gold-deep);
+    border-radius: 4px;
     padding: 6px 0;
     text-align: center;
     font-size: 12px;
+    font-weight: 700;
+    color: var(--gold);
+    background: rgba(0,0,0,0.35);
+    transition: background 0.15s, box-shadow 0.15s, color 0.15s;
   }
-  .slot.win { background: var(--ink); color: var(--paper); }
+  .slot.flash {
+    background: linear-gradient(160deg, var(--gold), var(--gold-deep));
+    color: var(--ink);
+    box-shadow: 0 0 16px rgba(242,193,78,0.9);
+  }
 
   /* Messages */
   #banner {
     margin-top: 12px;
     border: 2px solid var(--line);
+    border-radius: 10px;
     padding: 10px;
     text-align: center;
     min-height: 20px;
     font-size: 14px;
+    color: var(--paper);
+    background: linear-gradient(180deg, rgba(0,0,0,0.3), rgba(0,0,0,0.45));
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
   }
   #toast {
     position: fixed;
     bottom: 16px;
     left: 50%;
     transform: translateX(-50%);
-    background: var(--ink);
+    background: linear-gradient(160deg, #d81e5b, #7b2cbf);
     color: var(--paper);
-    border: 2px solid var(--line);
+    border: 2px solid var(--gold);
+    border-radius: 8px;
     padding: 10px 16px;
     font-size: 14px;
+    font-weight: 700;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.5);
     opacity: 0;
     transition: opacity 0.2s;
     pointer-events: none;
@@ -175,7 +256,11 @@
 <body>
 <div id="game">
   <header>
-    <div class="coins">Coins: <span id="coinCount">10</span></div>
+    <div class="coins">
+      <span class="coin-icon"><span></span><span></span><span></span></span>
+      <span class="coin-dollar">$</span>
+      <span id="coinCount">10</span>
+    </div>
     <div class="controls">
       <div class="die" id="die" title="Click to roll"></div>
       <button id="rollBtn" title="Roll the die (1 coin)">Roll</button>
@@ -219,6 +304,7 @@
 
   let coins = START_COINS;
   let pending = 0; // tiles waiting to be dropped
+  let pegsByRow = [];
 
   function renderDie(n) {
     die.innerHTML = '';
@@ -265,15 +351,18 @@
 
     // Decorative triangular peg field.
     pegboard.querySelectorAll('.peg').forEach(p => p.remove());
+    pegsByRow = [];
     const rows = 6;
     for (let r = 0; r < rows; r++) {
       const count = PAYOUTS.length - r; // 10,9,8,...5
+      pegsByRow[r] = [];
       for (let c = 0; c < count; c++) {
         const peg = document.createElement('div');
         peg.className = 'peg';
         peg.style.left = ((c + 0.5) / count * 100) + '%';
         peg.style.top = ((r + 0.5) / rows * 100) + '%';
         pegboard.appendChild(peg);
+        pegsByRow[r][c] = peg;
       }
     }
   }
@@ -294,6 +383,13 @@
     toast._t = setTimeout(() => toastEl.classList.remove('show'), ms);
   }
 
+  // Highlight an element for 2 seconds.
+  function flash(el, ms = 2000) {
+    el.classList.add('flash');
+    clearTimeout(el._flashT);
+    el._flashT = setTimeout(() => el.classList.remove('flash'), ms);
+  }
+
   function onRoll() {
     if (coins < 1 || pending > 0) return;
     coins -= 1;
@@ -309,18 +405,17 @@
   function onDrop(entryIndex) {
     if (pending === 0) return;
     setEntriesActive(false);
-    const lane = [entryIndex * 2, entryIndex * 2 + 1];
+    flash(document.querySelector('.entry[data-entry="' + entryIndex + '"]'));
     const counts = new Array(PAYOUTS.length).fill(0);
     let earned = 0;
     let dropped = 0;
 
     // Drop one tile at a time so each bounce is visible.
     function next() {
-      const slot = lane[Math.floor(Math.random() * 2)];
-      counts[slot]++;
-      earned += PAYOUTS[slot];
-      dropped++;
-      animateTile(entryIndex, slot, () => {
+      animateTile(entryIndex, (slot) => {
+        counts[slot]++;
+        earned += PAYOUTS[slot];
+        dropped++;
         if (dropped < pending) {
           next();
         } else {
@@ -335,11 +430,6 @@
     coins += earned;
     pending = 0;
     updateUI();
-
-    slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('win'));
-    counts.forEach((c, j) => {
-      if (c > 0) slotsEl.querySelectorAll('.slot')[j].classList.add('win');
-    });
 
     showBanner('Dropped ' + dropped + ' tile' + (dropped === 1 ? '' : 's') + ' into slot ' + (entryIndex + 1) + '.');
     toast('+' + earned + ' coin' + (earned === 1 ? '' : 's'));
@@ -364,9 +454,14 @@
       waypoints.push({
         x: ((pegIdx + 0.5) / count * 100),
         y: ((r + 0.5) / rows * h),
+        peg: pegsByRow[r][pegIdx],
       });
     }
-    waypoints.push({ x: slotX, y: h }); // final fall into the slot
+    waypoints.push({
+      x: slotX,
+      y: h, // final fall into the slot
+      slotEl: slotsEl.querySelectorAll('.slot')[slot],
+    });
 
     tile.style.left = entryX + '%';
     tile.style.top = '0px';
@@ -385,6 +480,8 @@
         'left ' + BOUNCE_MS + 'ms ease-in, top ' + BOUNCE_MS + 'ms cubic-bezier(0.4, 1.5, 0.5, 1)';
       tile.style.left = wp.x + '%';
       tile.style.top = wp.y + 'px';
+      if (wp.peg) flash(wp.peg);
+      if (wp.slotEl) flash(wp.slotEl);
       i++;
       setTimeout(step, BOUNCE_MS);
     }
@@ -407,7 +504,7 @@
     pending = 0;
     renderDie(1);
     setEntriesActive(false);
-    slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('win'));
+    slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('flash'));
     showBanner('Click the die to roll (costs 1 coin).');
     updateUI();
     restartBtn.hidden = true;
