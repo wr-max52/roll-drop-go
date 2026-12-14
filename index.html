@@ -27,6 +27,10 @@
     background-color: var(--felt);
     color: var(--paper);
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    /* Phones: no double-tap zoom on quick taps, no grey tap flash. */
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
   }
   #game {
     max-width: 520px;
@@ -72,6 +76,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
   }
   .pending {
     display: flex;
@@ -186,7 +191,9 @@
 
   #pegboard {
     position: relative;
-    height: 320px;
+    /* Up to 320px tall, but shrink so the whole game fits on a phone screen. */
+    height: clamp(200px, min(90vw, calc(100vh - 290px)), 320px);
+    height: clamp(200px, min(90vw, calc(100dvh - 290px)), 320px);
     border: 1px solid var(--gold-deep);
     border-radius: 8px;
     background:
@@ -292,7 +299,53 @@
     z-index: 10;
   }
   #toast.show { opacity: 1; }
+  #restart { display: block; width: 100%; margin-top: 10px; }
   [hidden] { display: none !important; }
+
+  /* Small phones: tighten spacing and shrink the header controls. */
+  @media (max-width: 420px) {
+    #game { padding: 10px; }
+    header { padding: 8px 10px; gap: 8px; border-radius: 10px; }
+    .coins { font-size: 18px; gap: 6px; }
+    .controls { gap: 6px; }
+    .pending { min-width: 40px; padding: 3px 6px; }
+    .pending-count { font-size: 18px; }
+    .pending-label { font-size: 9px; }
+    .die { width: 46px; height: 46px; padding: 5px; }
+    .dot { width: 7px; height: 7px; }
+    button { padding: 8px 10px; }
+    #board { margin-top: 10px; padding: 8px; }
+    #entries { gap: 4px; margin-bottom: 6px; }
+    .entry { font-size: 11px; padding: 8px 0; }
+    #slots { gap: 3px; margin-top: 6px; }
+    .slot { font-size: 11px; }
+    #banner { margin-top: 10px; padding: 8px; font-size: 13px; }
+  }
+
+  /* Phones held sideways: header and messages on the left, board on the right. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #game {
+      max-width: 780px;
+      padding: 8px;
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      grid-template-rows: auto auto 1fr;
+      column-gap: 12px;
+      align-items: start;
+    }
+    header { grid-column: 1; grid-row: 1; flex-direction: column; align-items: stretch; }
+    .coins { justify-content: center; }
+    .controls { justify-content: space-between; }
+    #board { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; }
+    #banner { grid-column: 1; grid-row: 2; }
+    #restart { grid-column: 1; grid-row: 3; }
+    /* Centre popups under the left column so they don't cover the payout slots. */
+    #toast { left: max(123px, calc(50% - 267px)); bottom: 12px; }
+    #pegboard {
+      height: clamp(160px, calc(100vh - 135px), 320px);
+      height: clamp(160px, calc(100dvh - 135px), 320px);
+    }
+  }
 </style>
 </head>
 <body>
@@ -319,7 +372,7 @@
     <div id="slots"></div>
   </div>
 
-  <div id="banner">Click the die to roll (costs 5 coins).</div>
+  <div id="banner">Roll the die to start (costs 5 coins).</div>
   <button id="restart" hidden>Out of coins — Restart</button>
   <div id="toast"></div>
 </div>
@@ -348,7 +401,7 @@
   const ROW_TOP = 0.07;    // first peg row, as a fraction of board height
   const ROW_BOTTOM = 0.86; // last peg row
   const PEG_R = 3.5;       // px
-  const TILE_R = 10;       // px
+  const TILE_R_MAX = 10;   // px; smaller on narrow/short boards
 
   const die = document.getElementById('die');
   const rollBtn = document.getElementById('rollBtn');
@@ -506,6 +559,7 @@
     updateUI();
     setEntriesActive(false);
     flash(document.querySelector('.entry[data-entry="' + entryIndex + '"]'));
+    showBanner('Dropping a tile from slot ' + (entryIndex + 1) + '…');
 
     // One click drops exactly one tile; the player can send the rest to other slots.
     animateTile(entryIndex, (slot) => {
@@ -540,11 +594,13 @@
     const hgt = pegboard.clientHeight;
     const { hits, slot } = planPath(entryIndex);
     const xOf = h => h / (2 * SLOTS) * w;
+    // Keep the tile in proportion to the peg spacing on small screens.
+    const rowGap = (ROW_BOTTOM - ROW_TOP) / (ROWS - 1) * hgt;
+    const TILE_R = Math.max(6, Math.min(TILE_R_MAX, w / 32, rowGap * 0.6));
     const contactY = r => rowFrac(r) * hgt - (PEG_R + TILE_R - 1);
 
     // Gravity chosen so a nominal hop between rows takes HOP_SECONDS and
     // rises BOUNCE_PX: solves dy = v0*T + g*T^2/2 with v0 = -sqrt(2*g*B).
-    const rowGap = (ROW_BOTTOM - ROW_TOP) / (ROWS - 1) * hgt;
     const g = Math.pow((Math.sqrt(2 * BOUNCE_PX) + Math.sqrt(2 * BOUNCE_PX + 2 * rowGap)) / HOP_SECONDS, 2);
 
     // Build flight segments: {x0, y0, x1, y1, T, vy0, onLand}.
@@ -584,6 +640,8 @@
 
     const tile = document.createElement('div');
     tile.className = 'tile';
+    tile.style.width = tile.style.height = 2 * TILE_R + 'px';
+    tile.style.margin = -TILE_R + 'px 0 0 ' + -TILE_R + 'px';
     pegboard.appendChild(tile);
 
     let seg = 0, t = 0, last = null, angle = 0, prevX = startX;
@@ -634,7 +692,7 @@
     renderDie(1);
     setEntriesActive(false);
     slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('flash'));
-    showBanner('Click the die to roll (costs ' + ROLL_COST + ' coins).');
+    showBanner('Roll the die to start (costs ' + ROLL_COST + ' coins).');
     updateUI();
     restartBtn.hidden = true;
   }
