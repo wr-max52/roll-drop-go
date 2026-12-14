@@ -73,6 +73,33 @@
     align-items: center;
     gap: 10px;
   }
+  .pending {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 46px;
+    padding: 4px 8px;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    background: linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.45));
+    box-shadow: 0 3px 8px rgba(0,0,0,0.4), inset 0 0 0 1px rgba(242,193,78,0.3);
+  }
+  .pending-count {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--gold);
+    text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+  }
+  .pending-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--dim);
+    text-shadow: 0 1px 1px rgba(0,0,0,0.5);
+  }
 
   /* Die */
   .die {
@@ -262,6 +289,10 @@
       <span id="coinCount">10</span>
     </div>
     <div class="controls">
+      <div class="pending" id="pending" title="Tiles waiting to be dropped">
+        <span class="pending-count" id="pendingCount">0</span>
+        <span class="pending-label">tiles</span>
+      </div>
       <div class="die" id="die" title="Click to roll"></div>
       <button id="rollBtn" title="Roll the die (1 coin)">Roll</button>
     </div>
@@ -292,6 +323,7 @@
   const restartBtn = document.getElementById('restart');
   const toastEl = document.getElementById('toast');
   const coinCount = document.getElementById('coinCount');
+  const pendingCount = document.getElementById('pendingCount');
 
   const dieFaces = [
     [0,0,0, 0,1,0, 0,0,0], // 1
@@ -323,6 +355,7 @@
 
   function updateUI() {
     coinCount.textContent = coins;
+    pendingCount.textContent = pending;
     const canRoll = coins >= 1 && pending === 0;
     die.disabled = !canRoll;
     rollBtn.disabled = !canRoll;
@@ -404,36 +437,30 @@
 
   function onDrop(entryIndex) {
     if (pending === 0) return;
+    // Consume the tile up front so the pending check stays accurate while the
+    // animation is still running; otherwise rapid clicks stack up deferred
+    // decrements and drive pending negative.
+    pending -= 1;
     setEntriesActive(false);
     flash(document.querySelector('.entry[data-entry="' + entryIndex + '"]'));
-    const counts = new Array(PAYOUTS.length).fill(0);
-    let earned = 0;
-    let dropped = 0;
 
-    // Drop one tile at a time so each bounce is visible.
-    function next() {
-      animateTile(entryIndex, (slot) => {
-        counts[slot]++;
-        earned += PAYOUTS[slot];
-        dropped++;
-        if (dropped < pending) {
-          next();
-        } else {
-          finishDrop(dropped, earned, counts, entryIndex);
-        }
-      });
-    }
-    next();
-  }
+    // One click drops exactly one tile; the player can send the rest to other slots.
+    animateTile(entryIndex, (slot) => {
+      const payout = PAYOUTS[slot];
+      coins += payout;
+      updateUI();
 
-  function finishDrop(dropped, earned, counts, entryIndex) {
-    coins += earned;
-    pending = 0;
-    updateUI();
+      showBanner('Dropped a tile into slot ' + (entryIndex + 1) + '.');
+      toast('+' + payout + ' coin' + (payout === 1 ? '' : 's'));
 
-    showBanner('Dropped ' + dropped + ' tile' + (dropped === 1 ? '' : 's') + ' into slot ' + (entryIndex + 1) + '.');
-    toast('+' + earned + ' coin' + (earned === 1 ? '' : 's'));
-    checkGameOver();
+      if (pending > 0) {
+        setEntriesActive(true);
+        showBanner(pending + ' tile' + (pending === 1 ? '' : 's') + ' left — pick a slot to drop it.');
+        checkGameOver();
+      } else {
+        checkGameOver();
+      }
+    });
   }
 
   const BOUNCE_MS = 130; // time to fall between peg rows
