@@ -438,29 +438,45 @@
 
   const BOUNCE_MS = 130; // time to fall between peg rows
 
-  function animateTile(entryIndex, slot, onDone) {
+  function animateTile(entryIndex, onDone) {
     const h = pegboard.clientHeight;
     const tile = document.createElement('div');
     tile.className = 'tile';
     const entryX = ((entryIndex + 0.5) / ENTRIES * 100);
-    const slotX = ((slot + 0.5) / PAYOUTS.length * 100);
 
-    // Walk the tile down through each peg row, bouncing left/right.
+    // Walk the tile down through each peg row, bouncing off the peg it is
+    // above to one of the up-to-3 pegs below it (left / straight / right),
+    // so it never jumps across the board.
     const rows = 6;
     const waypoints = [];
+    let col = Math.round(entryX / 100 * PAYOUTS.length - 0.5); // starting column in row 0
+
     for (let r = 0; r < rows; r++) {
       const count = PAYOUTS.length - r;
-      const pegIdx = Math.floor(Math.random() * count);
+      col = Math.max(0, Math.min(count - 1, col));
+      if (r > 0) {
+        // Pegs in the next row sit below-left, below-straight and below-right.
+        const opts = [col - 1, col, col + 1].filter(c => c >= 0 && c < count);
+        col = opts[Math.floor(Math.random() * opts.length)];
+        col = Math.max(0, Math.min(count - 1, col));
+      }
       waypoints.push({
-        x: ((pegIdx + 0.5) / count * 100),
+        x: ((col + 0.5) / count * 100),
         y: ((r + 0.5) / rows * h),
-        peg: pegsByRow[r][pegIdx],
+        peg: pegsByRow[r][col],
       });
     }
+
+    // The column where the walk ends decides which slot the tile drops into.
+    const lastCount = PAYOUTS.length - (rows - 1);
+    const finalSlot = Math.max(0, Math.min(
+      PAYOUTS.length - 1,
+      Math.round(col / (lastCount - 1) * (PAYOUTS.length - 1))
+    ));
     waypoints.push({
-      x: slotX,
+      x: ((finalSlot + 0.5) / PAYOUTS.length * 100),
       y: h, // final fall into the slot
-      slotEl: slotsEl.querySelectorAll('.slot')[slot],
+      slotEl: slotsEl.querySelectorAll('.slot')[finalSlot],
     });
 
     tile.style.left = entryX + '%';
@@ -471,7 +487,7 @@
     let i = 0;
     function step() {
       if (i >= waypoints.length) {
-        setTimeout(onDone, 120);
+        setTimeout(() => onDone(finalSlot), 120);
         return;
       }
       const wp = waypoints[i];
