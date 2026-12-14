@@ -27,6 +27,10 @@
     background-color: var(--felt);
     color: var(--paper);
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    /* Phones: no double-tap zoom on quick taps, no grey tap flash. */
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
   }
   #game {
     max-width: 520px;
@@ -72,6 +76,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
   }
   .pending {
     display: flex;
@@ -186,7 +191,9 @@
 
   #pegboard {
     position: relative;
-    height: 260px;
+    /* Up to 320px tall, but shrink so the whole game fits on a phone screen. */
+    height: clamp(200px, min(90vw, calc(100vh - 290px)), 320px);
+    height: clamp(200px, min(90vw, calc(100dvh - 290px)), 320px);
     border: 1px solid var(--gold-deep);
     border-radius: 8px;
     background:
@@ -211,14 +218,29 @@
   }
   .tile {
     position: absolute;
-    width: 26px;
-    height: 26px;
+    left: 0;
+    top: 0;
+    width: 20px;
+    height: 20px;
+    margin: -10px 0 0 -10px; /* left/top address the tile's centre */
     border: 3px solid var(--gold-deep);
     border-radius: 50%;
-    background: #fff;
+    background: radial-gradient(circle at 35% 30%, #fff, #e6e6e6 70%);
     box-shadow: 0 2px 5px rgba(0,0,0,0.5);
-    transform: translate(-50%, -50%);
     z-index: 2;
+    will-change: transform;
+  }
+  /* Off-centre mark so you can see the tile spin as it rolls off pegs. */
+  .tile::after {
+    content: '';
+    position: absolute;
+    top: 1px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--gold-deep);
   }
 
   #slots {
@@ -277,7 +299,53 @@
     z-index: 10;
   }
   #toast.show { opacity: 1; }
+  #restart { display: block; width: 100%; margin-top: 10px; }
   [hidden] { display: none !important; }
+
+  /* Small phones: tighten spacing and shrink the header controls. */
+  @media (max-width: 420px) {
+    #game { padding: 10px; }
+    header { padding: 8px 10px; gap: 8px; border-radius: 10px; }
+    .coins { font-size: 18px; gap: 6px; }
+    .controls { gap: 6px; }
+    .pending { min-width: 40px; padding: 3px 6px; }
+    .pending-count { font-size: 18px; }
+    .pending-label { font-size: 9px; }
+    .die { width: 46px; height: 46px; padding: 5px; }
+    .dot { width: 7px; height: 7px; }
+    button { padding: 8px 10px; }
+    #board { margin-top: 10px; padding: 8px; }
+    #entries { gap: 4px; margin-bottom: 6px; }
+    .entry { font-size: 11px; padding: 8px 0; }
+    #slots { gap: 3px; margin-top: 6px; }
+    .slot { font-size: 11px; }
+    #banner { margin-top: 10px; padding: 8px; font-size: 13px; }
+  }
+
+  /* Phones held sideways: header and messages on the left, board on the right. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #game {
+      max-width: 780px;
+      padding: 8px;
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      grid-template-rows: auto auto 1fr;
+      column-gap: 12px;
+      align-items: start;
+    }
+    header { grid-column: 1; grid-row: 1; flex-direction: column; align-items: stretch; }
+    .coins { justify-content: center; }
+    .controls { justify-content: space-between; }
+    #board { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; }
+    #banner { grid-column: 1; grid-row: 2; }
+    #restart { grid-column: 1; grid-row: 3; }
+    /* Centre popups under the left column so they don't cover the payout slots. */
+    #toast { left: max(123px, calc(50% - 267px)); bottom: 12px; }
+    #pegboard {
+      height: clamp(160px, calc(100vh - 135px), 320px);
+      height: clamp(160px, calc(100dvh - 135px), 320px);
+    }
+  }
 </style>
 </head>
 <body>
@@ -286,7 +354,7 @@
     <div class="coins">
       <span class="coin-icon"><span></span><span></span><span></span></span>
       <span class="coin-dollar">$</span>
-      <span id="coinCount">10</span>
+      <span id="coinCount">50</span>
     </div>
     <div class="controls">
       <div class="pending" id="pending" title="Tiles waiting to be dropped">
@@ -294,7 +362,7 @@
         <span class="pending-label">tiles</span>
       </div>
       <div class="die" id="die" title="Click to roll"></div>
-      <button id="rollBtn" title="Roll the die (1 coin)">Roll</button>
+      <button id="rollBtn" title="Roll the die (5 coins)">Roll</button>
     </div>
   </header>
 
@@ -304,15 +372,36 @@
     <div id="slots"></div>
   </div>
 
-  <div id="banner">Click the die to roll (costs 1 coin).</div>
+  <div id="banner">Roll the die to start (costs 5 coins).</div>
   <button id="restart" hidden>Out of coins — Restart</button>
   <div id="toast"></div>
 </div>
 
 <script>
-  const PAYOUTS = [0, 1, 2, 3, 5, 5, 3, 2, 1, 0];
+  // ---- Game rules -------------------------------------------------------
+  // A roll costs ROLL_COST and gives 1-6 tiles. With this table a roll pays
+  // back less than it cost 49.0% of the time from EVERY drop spot, and the
+  // game returns about 93% of what's paid in over the long run.
+  // (2s sit every third slot; the bounce walk spreads tiles evenly across
+  // "every third slot", which is why the odds don't depend on the drop spot.)
+  const PAYOUTS = [2, 1, 1, 2, 1, 1, 2, 1, 1, 2];
+  const SLOTS = PAYOUTS.length;
   const ENTRIES = 5;
-  const START_COINS = 10;
+  const ROWS = 11;        // odd, so the last peg row sits on slot boundaries
+  const ROLL_COST = 5;
+  const START_COINS = 50; // ten rolls' worth
+
+  // ---- Board geometry ---------------------------------------------------
+  // Horizontal positions are in "half-slot" units: h = 2 * (x in slot widths).
+  // Even rows have pegs at the slot boundaries (h = 2, 4, ... 18); odd rows
+  // are offset half a slot (h = 1, 3, ... 19). Drop spot i sits above h = 4i + 2.
+  // Every peg sends a tile half a slot left or right, 50/50; the side walls
+  // push it back inward. The board is mirror-symmetric, so there's no lean.
+  const H_MIN = 1, H_MAX = 2 * SLOTS - 1;
+  const ROW_TOP = 0.07;    // first peg row, as a fraction of board height
+  const ROW_BOTTOM = 0.86; // last peg row
+  const PEG_R = 3.5;       // px
+  const TILE_R_MAX = 10;   // px; smaller on narrow/short boards
 
   const die = document.getElementById('die');
   const rollBtn = document.getElementById('rollBtn');
@@ -335,8 +424,35 @@
   ];
 
   let coins = START_COINS;
-  let pending = 0; // tiles waiting to be dropped
-  let pegsByRow = [];
+  let pending = 0;       // tiles waiting to be dropped
+  let animating = false; // a tile is on the board
+  let rollWinnings = 0;  // paid out so far for the current roll
+  const pegs = {};       // "row:h" -> peg element
+
+  // Unbiased integer in [0, n) from the browser's crypto RNG.
+  function randomInt(n) {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / n) * n;
+    do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+    return buf[0] % n;
+  }
+
+  function rowFrac(r) {
+    return ROW_TOP + r * (ROW_BOTTOM - ROW_TOP) / (ROWS - 1);
+  }
+
+  // Decide a tile's path: the peg it hits in each row, then the slot it lands in.
+  function planPath(entryIndex) {
+    let h = 4 * entryIndex + 2;
+    const hits = [];
+    for (let r = 0; r < ROWS; r++) {
+      hits.push(h);
+      const canLeft = h - 1 >= H_MIN, canRight = h + 1 <= H_MAX;
+      if (canLeft && canRight) h += randomInt(2) ? 1 : -1;
+      else h += canLeft ? -1 : 1; // wall: deflected back inward
+    }
+    return { hits, slot: (h - 1) / 2 };
+  }
 
   function renderDie(n) {
     die.innerHTML = '';
@@ -356,12 +472,12 @@
   function updateUI() {
     coinCount.textContent = coins;
     pendingCount.textContent = pending;
-    const canRoll = coins >= 1 && pending === 0;
+    const canRoll = coins >= ROLL_COST && pending === 0 && !animating;
     die.disabled = !canRoll;
     rollBtn.disabled = !canRoll;
   }
 
-  // Build entry slots and bottom payout slots once.
+  // Build entry slots, payout slots and the peg field once.
   function buildBoard() {
     entries.innerHTML = '';
     for (let i = 0; i < ENTRIES; i++) {
@@ -374,7 +490,7 @@
     }
 
     slotsEl.innerHTML = '';
-    for (let j = 0; j < PAYOUTS.length; j++) {
+    for (let j = 0; j < SLOTS; j++) {
       const s = document.createElement('div');
       s.className = 'slot';
       s.textContent = PAYOUTS[j];
@@ -382,20 +498,16 @@
       slotsEl.appendChild(s);
     }
 
-    // Decorative triangular peg field.
     pegboard.querySelectorAll('.peg').forEach(p => p.remove());
-    pegsByRow = [];
-    const rows = 6;
-    for (let r = 0; r < rows; r++) {
-      const count = PAYOUTS.length - r; // 10,9,8,...5
-      pegsByRow[r] = [];
-      for (let c = 0; c < count; c++) {
+    for (let r = 0; r < ROWS; r++) {
+      for (let h = H_MIN; h <= H_MAX; h++) {
+        if ((h % 2 === 0) !== (r % 2 === 0)) continue; // stagger the rows
         const peg = document.createElement('div');
         peg.className = 'peg';
-        peg.style.left = ((c + 0.5) / count * 100) + '%';
-        peg.style.top = ((r + 0.5) / rows * 100) + '%';
+        peg.style.left = (h / (2 * SLOTS) * 100) + '%';
+        peg.style.top = (rowFrac(r) * 100) + '%';
         pegboard.appendChild(peg);
-        pegsByRow[r][c] = peg;
+        pegs[r + ':' + h] = peg;
       }
     }
   }
@@ -416,17 +528,20 @@
     toast._t = setTimeout(() => toastEl.classList.remove('show'), ms);
   }
 
-  // Highlight an element for 2 seconds.
+  // Highlight an element briefly.
   function flash(el, ms = 2000) {
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the highlight if it's already lit
     el.classList.add('flash');
     clearTimeout(el._flashT);
     el._flashT = setTimeout(() => el.classList.remove('flash'), ms);
   }
 
   function onRoll() {
-    if (coins < 1 || pending > 0) return;
-    coins -= 1;
-    const n = 1 + Math.floor(Math.random() * 6);
+    if (coins < ROLL_COST || pending > 0 || animating) return;
+    coins -= ROLL_COST;
+    rollWinnings = 0;
+    const n = 1 + randomInt(6);
     renderDie(n);
     pending = n;
     updateUI();
@@ -436,106 +551,134 @@
   }
 
   function onDrop(entryIndex) {
-    if (pending === 0) return;
+    if (pending === 0 || animating) return;
     // Consume the tile up front so the pending check stays accurate while the
-    // animation is still running; otherwise rapid clicks stack up deferred
-    // decrements and drive pending negative.
+    // animation is still running.
     pending -= 1;
+    animating = true;
+    updateUI();
     setEntriesActive(false);
     flash(document.querySelector('.entry[data-entry="' + entryIndex + '"]'));
+    showBanner('Dropping a tile from slot ' + (entryIndex + 1) + '…');
 
     // One click drops exactly one tile; the player can send the rest to other slots.
     animateTile(entryIndex, (slot) => {
+      animating = false;
       const payout = PAYOUTS[slot];
       coins += payout;
+      rollWinnings += payout;
       updateUI();
-
-      showBanner('Dropped a tile into slot ' + (entryIndex + 1) + '.');
       toast('+' + payout + ' coin' + (payout === 1 ? '' : 's'));
 
       if (pending > 0) {
         setEntriesActive(true);
         showBanner(pending + ' tile' + (pending === 1 ? '' : 's') + ' left — pick a slot to drop it.');
-        checkGameOver();
       } else {
-        checkGameOver();
+        const net = rollWinnings - ROLL_COST;
+        showBanner('Roll done: won ' + rollWinnings + ' for ' + ROLL_COST + ' — ' +
+          (net > 0 ? 'up ' + net + '!' : net === 0 ? 'broke even.' : 'down ' + (-net) + '.'));
       }
+      checkGameOver();
     });
   }
 
-  const BOUNCE_MS = 130; // time to fall between peg rows
+  // ---- Tile motion --------------------------------------------------------
+  // The tile flies in gravity arcs: each peg kicks it up a little and sideways,
+  // then it falls onto the next peg. The path is decided by planPath(); this
+  // only makes it look physical.
+  const HOP_SECONDS = 0.15; // average flight time between peg rows
+  const BOUNCE_PX = 6;      // how high a typical peg bounce rises
 
   function animateTile(entryIndex, onDone) {
-    const h = pegboard.clientHeight;
+    const w = pegboard.clientWidth;
+    const hgt = pegboard.clientHeight;
+    const { hits, slot } = planPath(entryIndex);
+    const xOf = h => h / (2 * SLOTS) * w;
+    // Keep the tile in proportion to the peg spacing on small screens.
+    const rowGap = (ROW_BOTTOM - ROW_TOP) / (ROWS - 1) * hgt;
+    const TILE_R = Math.max(6, Math.min(TILE_R_MAX, w / 32, rowGap * 0.6));
+    const contactY = r => rowFrac(r) * hgt - (PEG_R + TILE_R - 1);
+
+    // Gravity chosen so a nominal hop between rows takes HOP_SECONDS and
+    // rises BOUNCE_PX: solves dy = v0*T + g*T^2/2 with v0 = -sqrt(2*g*B).
+    const g = Math.pow((Math.sqrt(2 * BOUNCE_PX) + Math.sqrt(2 * BOUNCE_PX + 2 * rowGap)) / HOP_SECONDS, 2);
+
+    // Build flight segments: {x0, y0, x1, y1, T, vy0, onLand}.
+    const segs = [];
+    const hop = (x0, y0, x1, y1, T, onLand) => {
+      const dy = y1 - y0;
+      segs.push({ x0, y0, x1, y1, T, vy0: (dy - 0.5 * g * T * T) / T, onLand });
+    };
+    const jitter = () => HOP_SECONDS * (0.9 + 0.2 * Math.random()); // cosmetic only
+
+    // Approach side: a tile arriving from the left lands on the peg's left shoulder.
+    const shoulder = r => r === 0 ? 0 : (hits[r] > hits[r - 1] ? -2 : 2);
+
+    // Drop from the entry and free-fall onto the first peg.
+    const startX = xOf(hits[0]);
+    const startY = -TILE_R;
+    const firstY = contactY(0);
+    hop(startX, startY, startX, firstY, Math.sqrt(2 * (firstY - startY) / g), () => flash(pegs['0:' + hits[0]], 300));
+
+    for (let r = 1; r < ROWS; r++) {
+      const peg = pegs[r + ':' + hits[r]];
+      hop(xOf(hits[r - 1]) + shoulder(r - 1), contactY(r - 1),
+          xOf(hits[r]) + shoulder(r), contactY(r),
+          jitter(), () => flash(peg, 300));
+    }
+
+    // Off the last peg and down into the slot, then a couple of settling bounces.
+    const slotEl = slotsEl.querySelectorAll('.slot')[slot];
+    const slotX = (slot + 0.5) / SLOTS * w;
+    const floorY = hgt - TILE_R - 2;
+    const lastY = contactY(ROWS - 1);
+    hop(xOf(hits[ROWS - 1]) + shoulder(ROWS - 1), lastY, slotX, floorY,
+        jitter() * Math.sqrt((floorY - lastY) / rowGap), () => flash(slotEl));
+    for (const b of [5, 2]) {
+      hop(slotX, floorY, slotX, floorY, 2 * Math.sqrt(2 * b / g), null);
+    }
+
     const tile = document.createElement('div');
     tile.className = 'tile';
-    const entryX = ((entryIndex + 0.5) / ENTRIES * 100);
-
-    // Walk the tile down through each peg row, bouncing off the peg it is
-    // above to one of the up-to-3 pegs below it (left / straight / right),
-    // so it never jumps across the board.
-    const rows = 6;
-    const waypoints = [];
-    let col = Math.round(entryX / 100 * PAYOUTS.length - 0.5); // starting column in row 0
-
-    for (let r = 0; r < rows; r++) {
-      const count = PAYOUTS.length - r;
-      col = Math.max(0, Math.min(count - 1, col));
-      if (r > 0) {
-        // Pegs in the next row sit below-left, below-straight and below-right.
-        const opts = [col - 1, col, col + 1].filter(c => c >= 0 && c < count);
-        col = opts[Math.floor(Math.random() * opts.length)];
-        col = Math.max(0, Math.min(count - 1, col));
-      }
-      waypoints.push({
-        x: ((col + 0.5) / count * 100),
-        y: ((r + 0.5) / rows * h),
-        peg: pegsByRow[r][col],
-      });
-    }
-
-    // The column where the walk ends decides which slot the tile drops into.
-    const lastCount = PAYOUTS.length - (rows - 1);
-    const finalSlot = Math.max(0, Math.min(
-      PAYOUTS.length - 1,
-      Math.round(col / (lastCount - 1) * (PAYOUTS.length - 1))
-    ));
-    waypoints.push({
-      x: ((finalSlot + 0.5) / PAYOUTS.length * 100),
-      y: h, // final fall into the slot
-      slotEl: slotsEl.querySelectorAll('.slot')[finalSlot],
-    });
-
-    tile.style.left = entryX + '%';
-    tile.style.top = '0px';
+    tile.style.width = tile.style.height = 2 * TILE_R + 'px';
+    tile.style.margin = -TILE_R + 'px 0 0 ' + -TILE_R + 'px';
     pegboard.appendChild(tile);
-    tile.offsetHeight; // force reflow so the first transition runs
 
-    let i = 0;
-    function step() {
-      if (i >= waypoints.length) {
-        setTimeout(() => onDone(finalSlot), 120);
+    let seg = 0, t = 0, last = null, angle = 0, prevX = startX;
+    function place(x, y) {
+      angle += (x - prevX) / TILE_R; // roll the way it's moving
+      prevX = x;
+      tile.style.left = x + 'px';
+      tile.style.top = y + 'px';
+      tile.style.transform = 'rotate(' + angle + 'rad)';
+    }
+    place(startX, startY);
+
+    function frame(now) {
+      const dt = last === null ? 0 : Math.min((now - last) / 1000, 0.05);
+      last = now;
+      t += dt;
+      while (seg < segs.length && t >= segs[seg].T) {
+        t -= segs[seg].T;
+        if (segs[seg].onLand) segs[seg].onLand();
+        seg++;
+      }
+      if (seg >= segs.length) {
+        const s = segs[segs.length - 1];
+        place(s.x1, s.y1);
+        setTimeout(() => { tile.remove(); onDone(slot); }, 200);
         return;
       }
-      const wp = waypoints[i];
-      // ease-in horizontal (bounces sideways off pegs) + overshoot vertical (bouncy fall)
-      tile.style.transition =
-        'left ' + BOUNCE_MS + 'ms ease-in, top ' + BOUNCE_MS + 'ms cubic-bezier(0.4, 1.5, 0.5, 1)';
-      tile.style.left = wp.x + '%';
-      tile.style.top = wp.y + 'px';
-      if (wp.peg) flash(wp.peg);
-      if (wp.slotEl) flash(wp.slotEl);
-      i++;
-      setTimeout(step, BOUNCE_MS);
+      const s = segs[seg];
+      place(s.x0 + (s.x1 - s.x0) * (t / s.T), s.y0 + s.vy0 * t + 0.5 * g * t * t);
+      requestAnimationFrame(frame);
     }
-    setTimeout(step, 20);
-
-    setTimeout(() => tile.remove(), waypoints.length * BOUNCE_MS + 300);
+    requestAnimationFrame(frame);
   }
 
   function checkGameOver() {
-    if (coins === 0 && pending === 0) {
-      showBanner('You are out of coins!');
+    if (coins < ROLL_COST && pending === 0 && !animating) {
+      showBanner('Not enough coins to roll (' + ROLL_COST + ' needed). Game over!');
       restartBtn.hidden = false;
     } else {
       restartBtn.hidden = true;
@@ -545,10 +688,11 @@
   function restart() {
     coins = START_COINS;
     pending = 0;
+    rollWinnings = 0;
     renderDie(1);
     setEntriesActive(false);
     slotsEl.querySelectorAll('.slot').forEach(s => s.classList.remove('flash'));
-    showBanner('Click the die to roll (costs 1 coin).');
+    showBanner('Roll the die to start (costs ' + ROLL_COST + ' coins).');
     updateUI();
     restartBtn.hidden = true;
   }
